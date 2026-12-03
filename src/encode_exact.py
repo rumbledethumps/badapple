@@ -167,6 +167,28 @@ def opening_for(share, args):
     return round(args.opening + (args.opening_max - args.opening) * min(1, max(0, t)))
 
 
+def motion_openings(args, first, count):
+    """Each frame's opening by motion. Its motion share comes from it and its
+    neighbours; the shares are averaged over --smooth frames each side, so
+    the opening eases from one scene's to the next rather than flickering."""
+    src = lambda f: np.round(f * 255).astype(np.uint8)
+    shares = []
+    prev = cur = None
+    for img in E.read_frames(args.video, first, count):
+        img = src(img)
+        if cur is not None:
+            shares.append(motion_share(cur, [f for f in (prev, img) if f is not None], args.gray_lo, args.gray_hi,
+                                       args.reach, args.ramp))
+        prev, cur = cur, img
+    if cur is not None:
+        shares.append(motion_share(cur, [prev] if prev is not None else [], args.gray_lo, args.gray_hi,
+                                   args.reach, args.ramp))
+    n = args.smooth
+    padded = np.pad(np.array(shares), n, mode="edge")
+    smoothed = np.convolve(padded, np.ones(2 * n + 1) / (2 * n + 1), mode="valid")
+    return [opening_for(s, args) for s in smoothed]
+
+
 def cells_of(pixels):
     """Each cell's tile as 8 row bytes, leftmost pixel in the high bit."""
     return np.packbits(pixels.reshape(ROWS, TILE, COLS, TILE).transpose(0, 2, 1, 3).reshape(CELLS, 64),
@@ -404,7 +426,7 @@ def encode_sound(audio, shaping, paths):
     return out
 
 
-def main():
+def make_parser():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("video")
     ap.add_argument("--out", default="data/encoded")
@@ -431,7 +453,11 @@ def main():
     ap.add_argument("--shaping", type=float, default=0, help="the sound's error fed back; below 0 moves hiss down from the treble")
     ap.add_argument("--paths", type=int, default=16, help="paths the sound encoder's trellis keeps")
     ap.add_argument("--no-check", action="store_true")
-    args = ap.parse_args()
+    return ap
+
+
+def main():
+    args = make_parser().parse_args()
     os.makedirs(args.out, exist_ok=True)
     global GAP
     GAP = args.gap
@@ -443,28 +469,8 @@ def main():
 
     # The frames' cells, as 64-bit tile keys, then the limits.
     t0 = time.time()
-    raw, openings = [], []
-
-    # Each frame's motion share, from it and its neighbours; then the
-    # shares averaged over --smooth frames each side, so the opening eases
-    # from one scene's to the next rather than flickering.
-    src = lambda f: np.round(f * 255).astype(np.uint8)
-    shares = []
-    prev = cur = None
-    for img in E.read_frames(args.video, first, count):
-        img = src(img)
-        if cur is not None:
-            shares.append(motion_share(cur, [f for f in (prev, img) if f is not None], args.gray_lo, args.gray_hi,
-                                       args.reach, args.ramp))
-        prev, cur = cur, img
-    if cur is not None:
-        shares.append(motion_share(cur, [prev] if prev is not None else [], args.gray_lo, args.gray_hi,
-                                   args.reach, args.ramp))
-    n = args.smooth
-    padded = np.pad(np.array(shares), n, mode="edge")
-    smoothed = np.convolve(padded, np.ones(2 * n + 1) / (2 * n + 1), mode="valid")
-    openings = [opening_for(s, args) for s in smoothed]
-
+    raw = []
+    openings = motion_openings(args, first, count)
     for i, img in enumerate(E.read_frames(args.video, first, count)):
         px = composite(img, args.gray_lo / 255, args.gray_hi / 255, openings[i], args.edge / 255,
                        args.grad, args.levels, args.gamma)
