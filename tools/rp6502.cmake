@@ -1324,8 +1324,8 @@ endfunction()
 # which Windows runs by emulation, from a release that has no arm64 build.
 # Releases before the arm64 build named the x64 one windows.zip.
 # Windows is asked for the machine's processor in the registry, because a
-# CMake built for x64 sees AMD64 everywhere else on that machine. WSL on
-# such a machine is aarch64 Linux, and runs the Windows build by interop.
+# CMake built for x64 sees AMD64 everywhere else on that machine. Any
+# Linux, WSL too, runs the Linux build.
 function(_rp6502_host)
     set(suffix)
     set(member "rp6502-emu")
@@ -1347,20 +1347,9 @@ function(_rp6502_host)
         set(member "rp6502-emu.app/Contents/MacOS/rp6502-emu")
     else()
         cmake_host_system_information(RESULT host QUERY OS_NAME)
-        cmake_host_system_information(RESULT release QUERY OS_RELEASE)
         cmake_host_system_information(RESULT machine QUERY OS_PLATFORM)
         if(host STREQUAL "Linux")
-            # WSL runs the Windows build through interop, which finds a
-            # Windows program by its contents and not by .exe.
-            if(release MATCHES "[Mm]icrosoft")
-                set(suffix "windows-x64.zip;windows.zip")
-                if(machine STREQUAL "aarch64")
-                    set(suffix "windows-arm64.zip;windows-x64.zip;windows.zip")
-                endif()
-                set(member "rp6502-emu.exe")
-            else()
-                set(suffix "linux-${machine}.tar.gz")
-            endif()
+            set(suffix "linux-${machine}.tar.gz")
         endif()
     endif()
     set(RP6502_HOST_SUFFIX "${suffix}" PARENT_SCOPE)
