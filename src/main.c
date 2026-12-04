@@ -936,6 +936,14 @@ static bool inputs(void)
     {
         wake();
         ok = ok && act(action);
+        /* Play from the keyboard or a gamepad hides the transport at once;
+         * the mouse still waits IDLE_VSYNCS for it to fade. */
+        if (action == ACT_PLAY && show_state == SHOW_PLAY)
+        {
+            idle = IDLE_VSYNCS;
+            fade_step = FADE_STEPS;
+            transport_fade(FADE_STEPS);
+        }
     }
     if (scrub)
     {
