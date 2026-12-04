@@ -112,11 +112,11 @@ set(cc65_DIR "${RP6502_TOOLS_DIR}")
 
     rp6502_align(<target> <regex>)
 
-  The value of each symbol in ``<target>.sym`` whose whole name matches
+  The value of each line in ``<target>.sym`` whose whole name matches
   ``<regex>``, a Python regular expression, must be even and in the range
-  $0-$FFFF. For each symbol that fails, the build of ``<target>`` reports
+  $0-$FFFF. For each line that fails, the build of ``<target>`` reports
   an error at the ``#define`` of the symbol, or at its line in
-  ``<target>.sym`` when the sources have no ``#define`` of it. A negative
+  ``<target>.sym`` when it is not a ``#define``. A negative
   lookahead exempts names, as in ``"XRAM_(?!LOGO$).*"``. Each call adds
   one ``<regex>``. Call this before :command:`rp6502_executable`.
 #]=======================================================================]
@@ -171,7 +171,8 @@ endfunction()
 
   ``RAM(<x>)`` and ``XRAM(<x>)`` load ``<file>`` into RAM or XRAM at
   ``<x>``, which ``rp6502.py`` reads when the build packages the asset.
-  ``<x>`` is a number in the same forms, or a symbol in ``<target>.sym``. A
+  ``<x>`` is a number in the same forms, or a name or a path in
+  ``<target>.sym``, such as ``XRAM_LOGO`` or ``src/title.c/XRAM_LOGO``. A
   CMake variable goes in as ``${<variable>}``. With :command:`rp6502_basic`,
   ``<x>`` must be a number, because a BASIC ROM has no ``.sym`` file.
 #]=======================================================================]
@@ -197,7 +198,7 @@ function(rp6502_asset target)
         if (NOT opened STREQUAL "(" OR NOT closed STREQUAL ")")
             message(FATAL_ERROR "rp6502_asset(${target} ${addr}(<address>) <in_file>)")
         endif()
-        # rp6502.py reads <x> as a number, or as a symbol in <target>.sym.
+        # rp6502.py reads <x> as a number, or as a name or a path in <target>.sym.
         set(addr "${addr}(${token})")
         set(sym TRUE)
         list(GET args 4 in_file)
@@ -268,8 +269,8 @@ endfunction()
   of the target. The ROM holds the linker output, the assets that
   :command:`rp6502_asset` and :command:`rp6502_byproduct` add, and each
   ``<rom>``, a path from the current source folder. The ``.sym`` file holds
-  each integer ``#define`` of the C sources and each linker symbol, one
-  ``NAME VALUE`` line each.
+  each integer ``#define`` of the C sources, each linker symbol, and the
+  size of each variable of the C sources, with the count of each array.
   Call :command:`rp6502_asset`, :command:`rp6502_byproduct`, and
   :command:`rp6502_align` for the target before this command.
 
@@ -408,6 +409,7 @@ function(rp6502_executable target)
                 --commands "${CMAKE_BINARY_DIR}/compile_commands.json"
                 --objects "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/${target}.dir"
                 --work "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/${target}.sym"
+                --root "${CMAKE_SOURCE_DIR}"
                 ${align_args}
         ${post_link}
         COMMAND ${CMAKE_COMMAND} -E rm -f "${rom_file}"
@@ -693,21 +695,34 @@ endfunction()
 
     rp6502_test(NAME <name> COMMAND <file> [<arg>...])
 
-  The test ``<name>`` runs ``<file>``, a path from the current source
-  folder: a ``.py`` file in Python, and any other file as an emulator
-  script. Each name must be unique in the project. The test runs in
-  ``test/<name>/`` in the build folder. That folder holds ``rp6502-emu``,
-  the emulator of the test, and ``save/``, the folder behind ``SAVE:``. A
-  script runs as ``rp6502-emu --save-dir <save> --script <file> <arg>...``.
-  A Python test runs as ``python <file> --save-dir <save> <arg>...``, with
-  ``tools/`` in ``PYTHONPATH`` and the emulator in the environment
-  variable ``RP6502_EMU``. Each ``<arg>`` is an emulator option or a ROM,
-  such as ``$<TARGET_PROPERTY:hello,RP6502_ROM>``, and the words after
-  ``--`` are the arguments of the ROM.
+  ``<file>`` is a path from the current source folder. A ``.py`` file runs
+  in Python; any other file runs as an emulator script. Each ``<arg>`` is
+  an emulator option or a ROM, such as
+  ``$<TARGET_PROPERTY:hello,RP6502_ROM>``, and the words after ``--`` are
+  passed to the ROM. Test names must be unique in the project.
 
-  The tests also add two setup tests, which ctest runs before the other
-  tests: ``rp6502.build`` builds the project, and ``rp6502.save`` empties
-  each ``save/`` folder.
+  Each test has its own folder, ``test/<name>/`` in the build folder, and
+  runs there. A script runs as
+  ``rp6502-emu --save-file save.sav --script <file> <arg>...``.
+  A Python test runs as ``python <file> --save-file save.sav <arg>...``,
+  with ``tools/`` in ``PYTHONPATH`` and the emulator's path in
+  ``RP6502_EMU``. A Python test may take options of its own; read them
+  with ``rp6502.parse_args()`` from ``tools/rp6502.py``.
+
+  Every ROM the test runs keeps ``SAVE:`` in ``save.sav`` in the test's
+  folder. It starts empty on every run and stays after the run. When a
+  Python test starts an emulator while another is running, the new one
+  gets ``save_1.sav``, the next ``save_2.sav``, and so on, each starting
+  empty too.
+
+  Two runs of the same test never overlap; the second waits for the first.
+  Tests do not touch each other's folders. The test's output and exit code
+  are passed through, except that with CMake before 3.29 any failing test
+  exits with 1.
+
+  The tests also add a setup test, ``rp6502.build``, which ctest runs
+  before the other tests. It builds the project, under a lock of ``test/``,
+  so two runs of ctest at once do not build at once.
 #]=======================================================================]
 function(rp6502_test)
     cmake_parse_arguments(PARSE_ARGV 0 arg "" "NAME" "COMMAND")
@@ -737,15 +752,17 @@ function(rp6502_test)
     set(dir "${CMAKE_BINARY_DIR}/test/${name}")
     file(MAKE_DIRECTORY "${dir}")
     set(emu "${dir}/${RP6502_EMU_NAME}")
+    # The test runs under the lock of its folder, with save.sav removed first.
+    set(run "${CMAKE_COMMAND}" -P "${RP6502_TOOLS_DIR}/rp6502.cmake" -- test "${dir}")
     if (path MATCHES "\\.py$")
         add_test(NAME ${name}
-            COMMAND "${Python3_EXECUTABLE}" "${path}" --save-dir "${dir}/save" ${args}
+            COMMAND ${run} "${Python3_EXECUTABLE}" "${path}" --save-file "${dir}/save.sav" ${args}
             WORKING_DIRECTORY "${dir}")
         set_tests_properties(${name} PROPERTIES ENVIRONMENT
             "PYTHONPATH=${RP6502_TOOLS_DIR};PYTHONDONTWRITEBYTECODE=1;RP6502_EMU=${emu}")
     else()
         add_test(NAME ${name}
-            COMMAND "${emu}" --save-dir "${dir}/save" --script "${path}" ${args}
+            COMMAND ${run} "${emu}" --save-file "${dir}/save.sav" --script "${path}" ${args}
             WORKING_DIRECTORY "${dir}")
     endif()
     set_tests_properties(${name} PROPERTIES FIXTURES_REQUIRED rp6502.build)
@@ -907,7 +924,11 @@ function(_rp6502_release tool version file_var version_var repo_var)
         if(tool STREQUAL "WEB")
             set(name "rp6502-@-web.zip")
         else()
-            set(name "rp6502-@-${RP6502_HOST_SUFFIX}")
+            # The emulator's names, in the order this host prefers them.
+            set(name)
+            foreach(suffix IN LISTS RP6502_HOST_SUFFIX)
+                list(APPEND name "rp6502-@-${suffix}")
+            endforeach()
         endif()
     endif()
     set(required TRUE)
@@ -922,9 +943,14 @@ function(_rp6502_release tool version file_var version_var repo_var)
         endif()
     endif()
     if(version STREQUAL "")
-        string(REPLACE "." "\\." pattern "${name}")
-        string(REPLACE "@" "(.+)" pattern "^${pattern}(\\.unsupported)?$")
-        _rp6502_newest("${pattern}" version)
+        foreach(each IN LISTS name)
+            string(REPLACE "." "\\." pattern "${each}")
+            string(REPLACE "@" "(.+)" pattern "^${pattern}(\\.unsupported)?$")
+            _rp6502_newest("${pattern}" newest)
+            if(version STREQUAL "" OR newest VERSION_GREATER version)
+                set(version "${newest}")
+            endif()
+        endforeach()
     endif()
     if(version STREQUAL "")
         _rp6502_latest("${repo}" "${versions}" ${required} version)
@@ -992,16 +1018,22 @@ function(_rp6502_latest repo regex required out_var)
 endfunction()
 
 # Sets <out_var> to tools/<name> of release v<version> of <repo>, fetched
-# when tools/ lacks it. A release without the file stops configure for a
-# <required> file, and otherwise writes tools/<name>.unsupported.
-function(_rp6502_fetch_release repo version name required out_var)
-    set(file "${RP6502_TOOLS_DIR}/${name}")
-    set(record "${file}.unsupported")
+# when tools/ lacks it. <names> is the name, or several in the order they
+# are preferred: the first that tools/ has, else the first the release has,
+# as a Windows on Arm machine prefers the arm64 emulator and takes the x64
+# one from a release that has no other. A release with none of them stops
+# configure for a <required> file, and otherwise writes
+# tools/<first name>.unsupported.
+function(_rp6502_fetch_release repo version names required out_var)
+    list(GET names 0 name)
+    set(record "${RP6502_TOOLS_DIR}/${name}.unsupported")
     set(${out_var} "" PARENT_SCOPE)
-    if(EXISTS "${file}")
-        set(${out_var} "${file}" PARENT_SCOPE)
-        return()
-    endif()
+    foreach(each IN LISTS names)
+        if(EXISTS "${RP6502_TOOLS_DIR}/${each}")
+            set(${out_var} "${RP6502_TOOLS_DIR}/${each}" PARENT_SCOPE)
+            return()
+        endif()
+    endforeach()
     if(EXISTS "${record}")
         file(READ "${record}" text)
         message(NOTICE "No emulator: ${text}")
@@ -1018,10 +1050,14 @@ function(_rp6502_fetch_release repo version name required out_var)
     if(result STREQUAL "ok")
         _rp6502_read_sums("${sums}" assets)
         file(REMOVE "${sums}")
-        foreach(asset IN LISTS assets)
-            if(asset MATCHES "^(.+)=([0-9a-fA-F]+)$" AND CMAKE_MATCH_1 STREQUAL name)
-                set(hash "${CMAKE_MATCH_2}")
-            endif()
+        foreach(each IN LISTS names)
+            foreach(asset IN LISTS assets)
+                if(hash STREQUAL "" AND asset MATCHES "^(.+)=([0-9a-fA-F]+)$"
+                        AND CMAKE_MATCH_1 STREQUAL each)
+                    set(hash "${CMAKE_MATCH_2}")
+                    set(name "${each}")
+                endif()
+            endforeach()
         endforeach()
         if(hash STREQUAL "")
             set(text "release v${version} of ${repo} has no ${name}.")
@@ -1032,6 +1068,7 @@ function(_rp6502_fetch_release repo version name required out_var)
             message(NOTICE "No emulator: ${text}")
             return()
         endif()
+        set(file "${RP6502_TOOLS_DIR}/${name}")
         message(STATUS "Fetching tools/${name}")
         _rp6502_download("${base}/${name}" "${file}.tmp" "${hash}" result text)
     endif()
@@ -1245,19 +1282,18 @@ function(_rp6502_finish)
         _rp6502_web_finish("${zip}")
     endforeach()
     get_property(tests GLOBAL PROPERTY RP6502_TESTS)
-    set(saves)
     foreach(name IN LISTS tests)
         get_property(dir GLOBAL PROPERTY RP6502_TEST_DIR_${name})
         set(folder "${CMAKE_BINARY_DIR}/test/${name}")
         _rp6502_resolve(EMU TEST ${name} "${dir}" emu source)
         _rp6502_link("${emu}" "${folder}/${RP6502_EMU_NAME}")
-        list(APPEND saves "${folder}/save")
     endforeach()
     if(tests)
-        # ctest does not build the ROMs, and a test starts with an empty save/.
-        add_test(NAME rp6502.build COMMAND "${CMAKE_COMMAND}" --build "${CMAKE_BINARY_DIR}")
-        add_test(NAME rp6502.save COMMAND "${CMAKE_COMMAND}" -E rm -rf ${saves})
-        set_tests_properties(rp6502.build rp6502.save PROPERTIES FIXTURES_SETUP rp6502.build)
+        # ctest does not build the ROMs. The build runs under the lock of
+        # test/, so two runs of ctest do not build at once.
+        add_test(NAME rp6502.build COMMAND "${CMAKE_COMMAND}"
+            -P "${RP6502_TOOLS_DIR}/rp6502.cmake" -- build "${CMAKE_BINARY_DIR}")
+        set_tests_properties(rp6502.build PROPERTIES FIXTURES_SETUP rp6502.build)
     endif()
     # A new emulator, web player or BASIC in tools/ runs configure again at
     # the next build.
@@ -1280,8 +1316,16 @@ function(_rp6502_read_sums file out_var)
 endfunction()
 
 # Sets RP6502_HOST_SUFFIX to the end of the name of the file that holds
-# the emulator for this host, RP6502_HOST_MEMBER to the emulator in that
-# file, and RP6502_EMU_NAME to the name of the links to the emulator.
+# the emulator for this host, or several in the order they are preferred,
+# RP6502_HOST_MEMBER to the emulator in that file, and RP6502_EMU_NAME to
+# the name of the links to the emulator.
+#
+# A Windows on Arm machine prefers the arm64 build, and takes the x64 one,
+# which Windows runs by emulation, from a release that has no arm64 build.
+# Releases before the arm64 build named the x64 one windows.zip.
+# Windows is asked for the machine's processor in the registry, because a
+# CMake built for x64 sees AMD64 everywhere else on that machine. WSL on
+# such a machine is aarch64 Linux, and runs the Windows build by interop.
 function(_rp6502_host)
     set(suffix)
     set(member "rp6502-emu")
@@ -1289,7 +1333,13 @@ function(_rp6502_host)
     # Windows and Apple hosts are tested with CMAKE_HOST_WIN32 and
     # CMAKE_HOST_APPLE, because OS_NAME is macOS on a Mac and not Darwin.
     if(CMAKE_HOST_WIN32)
-        set(suffix "windows.zip")
+        cmake_host_system_information(RESULT arch QUERY WINDOWS_REGISTRY
+            "HKLM/SYSTEM/CurrentControlSet/Control/Session Manager/Environment"
+            VALUE PROCESSOR_ARCHITECTURE)
+        set(suffix "windows-x64.zip;windows.zip")
+        if(arch STREQUAL "ARM64")
+            set(suffix "windows-arm64.zip;windows-x64.zip;windows.zip")
+        endif()
         set(member "rp6502-emu.exe")
         set(exe "rp6502-emu.exe")
     elseif(CMAKE_HOST_APPLE)
@@ -1303,7 +1353,10 @@ function(_rp6502_host)
             # WSL runs the Windows build through interop, which finds a
             # Windows program by its contents and not by .exe.
             if(release MATCHES "[Mm]icrosoft")
-                set(suffix "windows.zip")
+                set(suffix "windows-x64.zip;windows.zip")
+                if(machine STREQUAL "aarch64")
+                    set(suffix "windows-arm64.zip;windows-x64.zip;windows.zip")
+                endif()
                 set(member "rp6502-emu.exe")
             else()
                 set(suffix "linux-${machine}.tar.gz")
@@ -1370,17 +1423,23 @@ function(_rp6502_update)
     if(RP6502_HOST_SUFFIX)
         # An .unsupported record counts too, so the update tries the latest
         # release for this host again.
-        file(GLOB emu
-            "${RP6502_TOOLS_DIR}/rp6502-*-${RP6502_HOST_SUFFIX}"
-            "${RP6502_TOOLS_DIR}/rp6502-*-${RP6502_HOST_SUFFIX}.unsupported")
+        foreach(suffix IN LISTS RP6502_HOST_SUFFIX)
+            file(GLOB found
+                "${RP6502_TOOLS_DIR}/rp6502-*-${suffix}"
+                "${RP6502_TOOLS_DIR}/rp6502-*-${suffix}.unsupported")
+            list(APPEND emu ${found})
+        endforeach()
     endif()
     file(GLOB web "${RP6502_TOOLS_DIR}/rp6502-*-web.zip")
     if(emu OR web)
         _rp6502_latest("${RP6502_TOOLS_REPO}" "^rp6502-(.+)-web\\.zip$" TRUE version)
     endif()
     if(emu)
-        _rp6502_fetch_release("${RP6502_TOOLS_REPO}" "${version}"
-            "rp6502-${version}-${RP6502_HOST_SUFFIX}" FALSE file)
+        set(names)
+        foreach(suffix IN LISTS RP6502_HOST_SUFFIX)
+            list(APPEND names "rp6502-${version}-${suffix}")
+        endforeach()
+        _rp6502_fetch_release("${RP6502_TOOLS_REPO}" "${version}" "${names}" FALSE file)
     endif()
     if(web)
         _rp6502_fetch_release("${RP6502_TOOLS_REPO}" "${version}"
@@ -1688,7 +1747,72 @@ function(_rp6502_hook_cmakelists)
     endif()
 endfunction()
 
+# The words after -- of cmake -P, which choose what the script does: none
+# updates the tools.
+function(_rp6502_script_args out)
+    set(words)
+    set(found FALSE)
+    math(EXPR last "${CMAKE_ARGC} - 1")
+    foreach(i RANGE ${last})
+        if(found)
+            list(APPEND words "${CMAKE_ARGV${i}}")
+        elseif(CMAKE_ARGV${i} STREQUAL "--")
+            set(found TRUE)
+        endif()
+    endforeach()
+    set(${out} "${words}" PARENT_SCOPE)
+endfunction()
+
+# Runs <command> while this process holds the lock of <folder>, so a second
+# run of the same test or build waits for the first. The output of the
+# command passes through, and its exit code is the script's, or 1 for a
+# failure with CMake before 3.29, which cannot choose its exit code.
+function(_rp6502_locked folder)
+    file(LOCK "${folder}" DIRECTORY GUARD PROCESS RESULT_VARIABLE busy TIMEOUT 0)
+    if(NOT busy STREQUAL "0")
+        message(STATUS "Waiting for another run to finish with ${folder}")
+        file(LOCK "${folder}" DIRECTORY GUARD PROCESS)
+    endif()
+    if(RP6502_SAVE_FILE)
+        file(REMOVE "${RP6502_SAVE_FILE}")
+    endif()
+    execute_process(COMMAND ${ARGN} RESULT_VARIABLE code)
+    if(code STREQUAL "0")
+        return()
+    endif()
+    # The text of a signal, or of a command that did not start.
+    if(NOT code MATCHES "^[0-9]+$")
+        message(FATAL_ERROR "${code}")
+    endif()
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.29)
+        cmake_language(EXIT ${code})
+    endif()
+    message(FATAL_ERROR "Exit code ${code}")
+endfunction()
+
 # This code runs at include, after every function above is defined.
+
+# cmake -P with words after -- runs a command of rp6502_test(), and never
+# updates the tools:
+#   test <folder> <command>...  a test, with <folder>/save.sav removed first
+#   build <folder>              cmake --build <folder>, one at a time
+if(CMAKE_SCRIPT_MODE_FILE)
+    _rp6502_script_args(rp6502_words)
+    if(rp6502_words)
+        list(POP_FRONT rp6502_words rp6502_verb rp6502_folder)
+        # By its length, since a command such as false is false to if().
+        list(LENGTH rp6502_words rp6502_count)
+        if(rp6502_verb STREQUAL "test" AND rp6502_count GREATER 0)
+            set(RP6502_SAVE_FILE "${rp6502_folder}/save.sav")
+            _rp6502_locked("${rp6502_folder}" ${rp6502_words})
+        elseif(rp6502_verb STREQUAL "build" AND rp6502_count EQUAL 0)
+            _rp6502_locked("${rp6502_folder}/test" "${CMAKE_COMMAND}" --build "${rp6502_folder}")
+        else()
+            message(FATAL_ERROR "cmake -P rp6502.cmake [-- test <folder> <command>... | -- build <folder>]")
+        endif()
+        return()
+    endif()
+endif()
 
 # cmake -P updates the tools and includes the new file when it changed.
 if(CMAKE_SCRIPT_MODE_FILE AND NOT RP6502_TOOLS_RELOADED)
