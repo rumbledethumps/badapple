@@ -1,21 +1,55 @@
-# rp6502.cmake: the CMake tools of a Picocomputer 6502 project. The manual
-# is the documentation: https://picocomputer.github.io/sdk.html
-#
-#   include(${CMAKE_CURRENT_LIST_DIR}/tools/rp6502.cmake)   before project()
-#   cmake -P tools/rp6502.cmake                             updates tools/
-#
-# The file, top to bottom:
-#   rp6502_* commands       align, map (old), asset, executable, basic, web,
-#                           test, byproduct
-#   _rp6502_* helpers       settings, release fetch, links, end of configure
-#   tool update             SHA256SUMS, update, VS Code and project hooks
-#   script mode             cmake -P ... -- test | build
-#   at include              update, host, testing, compiler, BASIC language
-#
-# Settings, each a cache value, a target or test property, or a folder
-# variable, in that order: RP6502_EMU_VERSION, RP6502_WEB_VERSION,
-# RP6502_BASIC_VERSION, and RP6502_EMU, RP6502_WEB, RP6502_BASIC (a file in
-# place of a release).
+#[=======================================================================[.rst:
+rp6502
+------
+
+Documentation: https://picocomputer.github.io/sdk.html
+
+Update
+^^^^^^
+
+``cmake -P tools/rp6502.cmake`` updates the scripts in ``tools/``, the
+emulator, the web player and BASIC that ``tools/`` has, and the VS Code
+files. Commit the scripts; Git ignores the rest.
+
+Commands
+^^^^^^^^
+
+* :command:`rp6502_align` checks that addresses are even.
+* :command:`rp6502_asset` adds a file to a ROM.
+* :command:`rp6502_byproduct` adds a byproduct of the link to a ROM.
+* :command:`rp6502_executable` packages the linker output as a ROM.
+* :command:`rp6502_basic` packages BASIC programs as a ROM.
+* :command:`rp6502_web` packages a ROM as a web page.
+* :command:`rp6502_test` adds a test that runs in the emulator.
+
+Functions named ``_rp6502_*`` are internal.
+
+Include
+^^^^^^^
+
+``CMakeLists.txt`` includes this file before ``project()``:
+
+.. code-block:: cmake
+
+  cmake_minimum_required(VERSION 3.28)
+  include(${CMAKE_CURRENT_LIST_DIR}/tools/rp6502.cmake)
+  project(hello C ASM)
+
+The configure preset picks the compiler: cc65 for ``CC65_TARGET_SYSTEM``,
+llvm-mos for ``LLVM_MOS_PLATFORM``, or none for ``RP6502_BASIC``, a
+project of BASIC programs only. BASIC is a language for ``project()`` in
+every project. Testing is on, so no target can be named ``test``.
+
+Tool Versions
+^^^^^^^^^^^^^
+
+``RP6502_EMU_VERSION``, ``RP6502_WEB_VERSION`` and ``RP6502_BASIC_VERSION``
+pick a release, such as ``0.45``; without one, the newest in ``tools/``,
+else the latest release.
+``RP6502_EMU``, ``RP6502_WEB`` and ``RP6502_BASIC`` name a file to use
+instead. Each comes from the cache, else the target or test property, else
+the folder variable.
+#]=======================================================================]
 
 # Ubuntu 24.04 has CMake 3.28. Do not require a later version.
 cmake_minimum_required(VERSION 3.28)
