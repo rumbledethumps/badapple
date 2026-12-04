@@ -7,7 +7,7 @@
 <style>
   :root { --bg: #16181c; --panel: #202329; --line: #3a3f48; --text: #d8dce3; --dim: #8a919c;
           --range: rgba(90, 150, 255, 0.18); --handle: #5a96ff; --cursor: #ff5a5a;
-          --open: #e8c36a; --edge: #ff9a5a; --lo: #6ad0a0; --hi: #c08aff; }
+          --open: #e8c36a; --edge: #ff9a5a; }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 14px system-ui, sans-serif; }
   #panels { display: flex; gap: 8px; padding: 8px 8px 0; }
@@ -41,8 +41,6 @@
     <button id="setStart">Set start</button><span class="num" id="startNum"></span>
     <button id="setEnd">Set end</button><span class="num" id="endNum"></span>
   </div>
-  <label>From <input id="lo" type="range" min="0" max="255"><span class="val num" id="loVal"></span></label>
-  <label>To <input id="hi" type="range" min="0" max="255"><span class="val num" id="hiVal"></span></label>
   <label>Opening <input id="open" type="range" min="0" max="64"><span class="val num" id="openVal"></span></label>
   <label>Line <input id="edge" type="range" min="1" max="255"><span class="val num" id="edgeVal"></span></label>
   <button id="undo">Undo</button><button id="redo">Redo</button>
@@ -50,7 +48,7 @@
   <span class="key">← → step · [ start · ] end · Ctrl+Z undo · Ctrl+Y or Ctrl+Shift+Z redo · sliders change every frame from start to end</span>
 </div>
 <script>
-const FPS = 30, OPEN_MAX = 64, PARAMS = ["lo", "hi", "open", "edge"];
+const FPS = 30, OPEN_MAX = 64, PARAMS = ["open", "edge"];
 let frames = [], cur = 0, start = 0, end = 0, hover = -1;
 const undo = [], redo = [];
 const $ = id => document.getElementById(id);
@@ -67,9 +65,9 @@ function loader(img) {
 const showSrc = loader($("src")), showOut = loader($("out"));
 
 function render() {
-  const [lo, hi, op, edge] = frames[cur];
+  const [op, edge] = frames[cur];
   showSrc(`/src/${cur}`);
-  showOut(`/out/${cur}?lo=${lo}&hi=${hi}&open=${op}&edge=${edge}`);
+  showOut(`/out/${cur}?open=${op}&edge=${edge}`);
   const s = cur / FPS;
   $("frame").textContent = `Frame ${cur}`;
   $("time").textContent = `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, "0")}`;
@@ -78,7 +76,7 @@ function render() {
   draw();
 }
 
-// The timeline: opening (top lane), from, to and line (bottom lane), the range,
+// The timeline: opening (top lane), line (bottom lane), the range,
 // its two ends, and the current frame.
 const TOP = 0.62;
 function draw() {
@@ -100,10 +98,8 @@ function draw() {
     }
     ctx.stroke();
   };
-  lane(2, css("--open"), 6, h * TOP - 3, OPEN_MAX);
-  lane(0, css("--lo"), h * TOP + 4, h - 4, 255);
-  lane(1, css("--hi"), h * TOP + 4, h - 4, 255);
-  lane(3, css("--edge"), h * TOP + 4, h - 4, 255);
+  lane(0, css("--open"), 6, h * TOP - 3, OPEN_MAX);
+  lane(1, css("--edge"), h * TOP + 4, h - 4, 255);
   for (const [f, label] of [[start, "S"], [end, "E"]]) {
     ctx.fillStyle = ctx.strokeStyle = css("--handle");
     ctx.beginPath(); ctx.moveTo(x(f), 0); ctx.lineTo(x(f), h); ctx.stroke();

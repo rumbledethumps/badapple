@@ -5,10 +5,10 @@
 
 then open http://localhost:8765/. The page shows a frame's source and its
 result side by side, with a timeline of the frames' settings below. Each
-frame has four: from and to, the source bytes between which gray is real,
-the opening, and the line, the source byte at and above which a pixel is
-white where the gray is not real. They start as the encoder's own: 0, 255,
-the opening by motion, and 127. Edits are saved to src/tuna.json, a frame a line.
+frame has two: the opening, which drops gray thinner than it, and the line,
+the source byte at and above which a pixel is white where the gray is not
+real. They start from the opening by motion and 127. Edits are saved to
+src/tuna.json, a frame a line, which the encoder reads.
 
 The source frames are kept in data/tuna/frames.u8 after the first run.
 """
@@ -69,10 +69,7 @@ def main():
     if not os.path.exists(args.tuna):
         print("Starting", args.tuna, "from the opening by motion")
         openings = X.motion_openings(enc, 0, None)
-        save(args.tuna, [[enc.gray_lo, enc.gray_hi, o, enc.edge] for o in openings])
-    tuning = json.load(open(args.tuna))
-    if any(len(f) == 3 for f in tuning):
-        save(args.tuna, [f + [enc.edge] if len(f) == 3 else f for f in tuning])
+        save(args.tuna, [[o, enc.edge] for o in openings])
     count = len(frames)
 
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -98,7 +95,7 @@ def main():
                     big = Image.fromarray(np.asarray(frames[int(part[1])])).resize((X.W, X.H), Image.BILINEAR)
                     self.send(png(np.asarray(big)), "image/png")
                 else:
-                    px = X.composite(img, q["lo"] / 255, q["hi"] / 255, q["open"], q["edge"] / 255,
+                    px = X.composite(img, q["open"], q["edge"] / 255,
                                      enc.grad, enc.levels, enc.gamma)
                     self.send(png(px.astype(np.uint8) * 255), "image/png")
             else:
@@ -109,9 +106,9 @@ def main():
                 return self.send(b"Not found", "text/plain", 404)
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             ok = len(data) == count and all(
-                len(f) == 4 and all(isinstance(v, int) for v in f) for f in data)
+                len(f) == 2 and all(isinstance(v, int) for v in f) for f in data)
             if not ok:
-                return self.send(b"Expected a [from, to, opening, line] for each frame", "text/plain", 400)
+                return self.send(b"Expected an [opening, line] for each frame", "text/plain", 400)
             save(args.tuna, data)
             self.send(b"Saved", "text/plain")
 

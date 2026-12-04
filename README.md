@@ -44,19 +44,15 @@ a 640x480 canvas. `src/encode_exact.py` cuts each frame's tiles from its
 own pixels, so thin lines, like the broom handle at 2:09, keep every
 piece:
 
-1. **Hard edges.** The source is scaled to 640x480 and cut at gray 127 of
-   255.
+1. **Hard edges.** The source is scaled to 640x480 and cut at a line,
+   gray 127 of 255 in most frames.
 2. **Real gray.** Gray is every source pixel between black and white. A
    square opening drops the gray thinner than it: the antialiasing along a
-   hard edge, and in a scene in motion, the motion blur. The opening comes
-   from each frame's motion share. Gray that comes and goes, where the
-   frame before or after has no gray within 4 pixels, is motion blur; gray
-   that stays and is wider than a 6-pixel ramp between black and white is
-   shadow. The share is blur over blur plus shadow, averaged over 8
-   frames each side so the opening eases between scenes rather than
-   flickering: at 32% or less the opening is 2 pixels, so a still scene
-   keeps its shadows; at 64% or more it is 16, so a spinning yin-yang is
-   drawn sharp; between, in proportion. 56% of frames take 2, 17% take 16.
+   hard edge, and in a scene in motion, the motion blur. Each frame's
+   opening, up to 64 pixels, and line are tuned by hand in
+   `src/tuna.json`: a large opening keeps a scene in motion sharp, a small
+   one keeps a still scene's shadows, and a lower line drops the ghosts of
+   a fast-moving finger. 77% of frames take opening 64; 90% keep line 127.
 3. **Dots.** Each pixel of real gray takes one of 17 levels, from its
    brightness with a gamma of 1.6, drawn as a 4x4 ordered dither fixed to
    the screen, so it holds still from frame to frame.
@@ -120,7 +116,7 @@ before it, so a frame's maps are only the runs that change it.
   `src/transport.py`. The ROM loads it into XRAM before the program
   starts.
 
-The archive is 17.1 MB, and Git keeps it, so the build needs no source
+The archive is 16.5 MB, and Git keeps it, so the build needs no source
 video and no encoder. After writing the files, the encoder plays the
 stream back into a model of XRAM, from the start and from every second's
 seek record, and checks every frame. `src/encode.py`, the earlier
@@ -290,7 +286,7 @@ cmake --build --preset llvm-mos/Release
 ```
 
 The build unpacks `src/badapple.tar.xz` into the build folder, and writes
-the 29 MB ROM to `build/llvm-mos/release/badapple/badapple.rp6502`.
+the 28 MB ROM to `build/llvm-mos/release/badapple/badapple.rp6502`.
 
 ### Encoding the video
 
@@ -315,6 +311,15 @@ The encoder writes `src/badapple.tar.xz`, and
 the same video and settings give the same archive, byte for byte, so Git
 sees a change only when the encoding changes.
 
+Each frame's opening and line come from `src/tuna.json`. To tune them,
+run `python3 src/tuna.py data/sm8628149-512x384.mp4` and open
+http://localhost:8765/: a frame's source and result side by side, and a
+timeline of the settings. The arrow keys step a frame, `[` and `]` set a
+range's start and end, and the sliders set the range's opening or line.
+Dragging an end of the range stops at the current frame. Edits are saved
+as they are made. A new `src/tuna.json` starts from the opening by motion
+of Step 9 in `plan.md`.
+
 `--start 10 --seconds 5` encodes five seconds from 10.0 s, video and sound,
 into
 `data/encoded/badapple.tar.xz`, so the archive in `src/` keeps the whole
@@ -333,7 +338,7 @@ the other options.
   `rp6502-emu badapple.rp6502 -- play repeat`; for the web player, in
   `args` of `rp6502_web()` in `CMakeLists.txt`.
 - **Web player.** The build also writes the web player to
-  `build/llvm-mos/release/web/badapple/`, with the 29 MB ROM. The
+  `build/llvm-mos/release/web/badapple/`, with the 28 MB ROM. The
   RP6502-WEB launch configuration serves it and opens it in a browser.
 - **Test.** `ctest --test-dir build/llvm-mos/release` runs the `play`
   test: two seconds in the emulator, which passes when the player finds
