@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tuna</title>
+<style>
+  :root { --bg: #16181c; --panel: #202329; --line: #3a3f48; --text: #d8dce3; --dim: #8a919c;
+          --range: rgba(90, 150, 255, 0.18); --handle: #5a96ff; --cursor: #ff5a5a;
+          --open: #e8c36a; --edge: #ff9a5a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px system-ui, sans-serif; }
+  #panels { display: flex; gap: 8px; padding: 8px 8px 0; }
+  figure { flex: 1; margin: 0; min-width: 0; }
+  figure img { display: block; width: 100%; aspect-ratio: 4 / 3; background: #000; image-rendering: pixelated; }
+  figcaption { color: var(--dim); font-size: 12px; padding: 4px 0; }
+  #tl { display: block; width: calc(100% - 16px); height: 150px; margin: 4px 8px; background: var(--panel);
+        border-radius: 4px; cursor: crosshair; touch-action: none; }
+  #bar { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; padding: 6px 8px 12px; }
+  .group { display: flex; gap: 8px; align-items: center; }
+  .num { font-variant-numeric: tabular-nums; }
+  button { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 4px;
+           padding: 5px 10px; font: inherit; cursor: pointer; }
+  button:hover { border-color: var(--handle); }
+  label { display: flex; gap: 6px; align-items: center; }
+  input[type=range] { width: 160px; }
+  .val { display: inline-block; width: 2.5em; text-align: right; }
+  #status { color: var(--dim); }
+  .key { color: var(--dim); font-size: 12px; }
+</style>
+</head>
+<body>
+<div id="panels">
+  <figure><img id="src" alt="Source frame"><figcaption>Source</figcaption></figure>
+  <figure><img id="out" alt="Result frame"><figcaption>Result</figcaption></figure>
+</div>
+<canvas id="tl"></canvas>
+<div id="bar">
+  <div class="group num"><b id="frame">Frame 0</b> <span id="time"></span></div>
+  <div class="group">
+    <button id="setStart">Set start</button><span class="num" id="startNum"></span>
+    <button id="setEnd">Set end</button><span class="num" id="endNum"></span>
+  </div>
+  <label>Opening <input id="open" type="range" min="0" max="64"><span class="val num" id="openVal"></span></label>
+  <label>Line <input id="edge" type="range" min="1" max="255"><span class="val num" id="edgeVal"></span></label>
+  <button id="undo">Undo</button><button id="redo">Redo</button>
+  <span id="status"></span>
+  <span class="key">← → step · [ start · ] end · Ctrl+Z undo · Ctrl+Y or Ctrl+Shift+Z redo · sliders change every frame from start to end</span>
+</div>
+<script>
+const FPS = 30, OPEN_MAX = 64, PARAMS = ["open", "edge"];
+let frames = [], cur = 0, start = 0, end = 0, hover = -1;
+const undo = [], redo = [];
+const $ = id => document.getElementById(id);
+const tl = $("tl"), ctx = tl.getContext("2d");
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+
+// Images: only the newest wanted frame is fetched once the last one loads.
+function loader(img) {
+  let busy = false, want = null;
+  img.onload = img.onerror = () => { busy = false; if (want) { const u = want; want = null; go(u); } };
+  const go = u => { if (img.dataset.u === u) return; busy = true; img.dataset.u = u; img.src = u; };
+  return u => busy ? (want = u) : go(u);
+}
+const showSrc = loader($("src")), showOut = loader($("out"));
+
+function render() {
+  const [op, edge] = frames[cur];
+  showSrc(`/src/${cur}`);
+  showOut(`/out/${cur}?open=${op}&edge=${edge}`);
+  const s = cur / FPS;
+  $("frame").textContent = `Frame ${cur}`;
+  $("time").textContent = `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, "0")}`;
+  $("startNum").textContent = start; $("endNum").textContent = end;
+  PARAMS.forEach((p, i) => { $(p).value = frames[cur][i]; $(p + "Val").textContent = frames[cur][i]; });
+  draw();
+}
+
+// The timeline: opening (top lane), line (bottom lane), the range,
+// its two ends, and the current frame.
+const TOP = 0.62;
+function draw() {
+  const dpr = devicePixelRatio || 1, w = tl.clientWidth, h = tl.clientHeight;
+  if (tl.width !== Math.round(w * dpr)) { tl.width = Math.round(w * dpr); tl.height = Math.round(h * dpr); }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const n = frames.length, x = f => (f + 0.5) * w / n;
+  ctx.fillStyle = css("--range");
+  ctx.fillRect(x(start) - w / n / 2, 0, (end - start + 1) * w / n, h);
+  ctx.strokeStyle = css("--line"); ctx.beginPath(); ctx.moveTo(0, h * TOP); ctx.lineTo(w, h * TOP); ctx.stroke();
+  const lane = (i, color, y0, y1, max) => {
+    ctx.strokeStyle = color; ctx.beginPath();
+    for (let px = 0; px < w; px++) {
+      const a = Math.floor(px * n / w), b = Math.max(a + 1, Math.floor((px + 1) * n / w));
+      let v = 0; for (let f = a; f < b && f < n; f++) v = Math.max(v, frames[f][i]);
+      const y = y1 - (y1 - y0) * v / max;
+      px ? ctx.lineTo(px + 0.5, y) : ctx.moveTo(px + 0.5, y);
+    }
+    ctx.stroke();
+  };
+  lane(0, css("--open"), 6, h * TOP - 3, OPEN_MAX);
+  lane(1, css("--edge"), h * TOP + 4, h - 4, 255);
+  for (const [f, label] of [[start, "S"], [end, "E"]]) {
+    ctx.fillStyle = ctx.strokeStyle = css("--handle");
+    ctx.beginPath(); ctx.moveTo(x(f), 0); ctx.lineTo(x(f), h); ctx.stroke();
+    ctx.fillRect(x(f) - 7, 0, 14, 14);
+    ctx.fillStyle = "#fff"; ctx.font = "10px system-ui"; ctx.textAlign = "center"; ctx.fillText(label, x(f), 11);
+  }
+  ctx.strokeStyle = css("--cursor"); ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(x(cur), 0); ctx.lineTo(x(cur), h); ctx.stroke(); ctx.lineWidth = 1;
+  if (hover >= 0) {
+    ctx.fillStyle = css("--text"); ctx.font = "11px system-ui";
+    ctx.textAlign = x(hover) > w - 60 ? "right" : "left";
+    ctx.fillText(hover, x(hover) + (ctx.textAlign === "left" ? 6 : -6), h - 6);
+  }
+}
+
+// Dragging an end stops at the current frame: it may come up to it but not
+// cross it. Elsewhere, a click or drag moves the current frame.
+const frameAt = e => Math.max(0, Math.min(frames.length - 1,
+  Math.floor((e.clientX - tl.getBoundingClientRect().left) * frames.length / tl.clientWidth)));
+let drag = null;
+tl.addEventListener("pointerdown", e => {
+  const f = frameAt(e), px = f2 => (f2 + 0.5) * tl.clientWidth / frames.length;
+  const x = e.clientX - tl.getBoundingClientRect().left;
+  const near = which => Math.abs(px(which) - x) <= 7;
+  if (near(start) || near(end)) {
+    const which = near(start) && near(end) ? (f < start ? "start" : "end") : near(start) ? "start" : "end";
+    const at = which === "start" ? start : end;
+    drag = { which, side: Math.sign(at - cur) };
+  } else {
+    drag = { which: "cur" };
+    cur = f;
+  }
+  tl.setPointerCapture(e.pointerId);
+  render();
+});
+tl.addEventListener("pointermove", e => {
+  hover = frameAt(e);
+  if (!drag) return draw();
+  let f = hover;
+  if (drag.which === "cur") cur = f;
+  else {
+    if (drag.side < 0) f = Math.min(f, cur);
+    if (drag.side > 0) f = Math.max(f, cur);
+    if (drag.which === "start") start = Math.min(f, end); else end = Math.max(f, start);
+  }
+  render();
+});
+tl.addEventListener("pointerup", () => { drag = null; });
+tl.addEventListener("pointerleave", () => { hover = -1; draw(); });
+
+function setStart() { start = cur; if (end < start) end = cur; render(); }
+function setEnd() { end = cur; if (start > end) start = cur; render(); }
+$("setStart").onclick = setStart;
+$("setEnd").onclick = setEnd;
+
+// A slider sets its value on every frame from start to end. One drag of a
+// slider is one undo; a new change clears the redos.
+let gesture = null;
+PARAMS.forEach((p, i) => {
+  const el = $(p);
+  el.addEventListener("input", () => {
+    if (!gesture || gesture.i !== i) {
+      gesture = { i, start, old: frames.slice(start, end + 1).map(f => f[i]) };
+      undo.push(gesture);
+      redo.length = 0;
+    }
+    const v = +el.value;
+    for (let f = start; f <= end; f++) frames[f][i] = v;
+    render(); save();
+  });
+  el.addEventListener("change", () => { gesture = null; });
+});
+// Each step puts the values it replaces on the other stack.
+function step(from, to) {
+  const g = from.pop(); if (!g) return;
+  gesture = null;
+  const now = g.old.map((_, k) => frames[g.start + k][g.i]);
+  g.old.forEach((v, k) => { frames[g.start + k][g.i] = v; });
+  to.push({ i: g.i, start: g.start, old: now });
+  render(); save();
+}
+const doUndo = () => step(undo, redo), doRedo = () => step(redo, undo);
+$("undo").onclick = doUndo;
+$("redo").onclick = doRedo;
+
+window.addEventListener("keydown", e => {
+  if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+    e.preventDefault();
+    cur = Math.max(0, Math.min(frames.length - 1, cur + (e.key === "ArrowRight" ? 1 : -1)));
+    render();
+  } else if (e.key === "[") setStart();
+  else if (e.key === "]") setEnd();
+  else if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === "y" || (e.shiftKey && e.key.toLowerCase() === "z"))) {
+    e.preventDefault(); doRedo();
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); doUndo(); }
+}, true);
+
+// Saved to src/tuna.json half a second after the last change.
+let timer = null;
+function save() {
+  $("status").textContent = "Saving…";
+  clearTimeout(timer);
+  timer = setTimeout(async () => {
+    try {
+      const r = await fetch("/tuna.json", { method: "POST", body: JSON.stringify(frames) });
+      $("status").textContent = r.ok ? "Saved" : "Not saved: " + await r.text();
+    } catch (err) { $("status").textContent = "Not saved: " + err.message; }
+  }, 500);
+}
+
+window.addEventListener("resize", draw);
+fetch("/tuna.json").then(r => r.json()).then(d => { frames = d; render(); });
+</script>
+</body>
+</html>

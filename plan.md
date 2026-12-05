@@ -926,3 +926,19 @@ starts the video. The README's screenshot then shows the title screen.
   uploads a frame, 40,700 cycles on average, 127,000 at most; archive
   17.1 MB. 8 MHz plays clean; at 7.5 MHz, three short gaps and one late
   frame at 1:55, where the busy stretch now takes a smaller opening.
+
+## Step 10: hand-tuned opening and line
+
+- `src/tuna.py` serves an editor: a frame's source and result side by
+  side, a timeline of each frame's settings, and ranges set with the
+  arrow keys, `[` and `]`, and the range's ends dragged to stop at the
+  current frame. Undo and redo.
+- Each frame's opening (now up to 64) and line are set by hand, starting
+  from the opening by motion, and saved to `src/tuna.json`, which the
+  encoder reads. Gray bounds other than 0 and 255 were never needed, so
+  they are gone. A line lower than 127 clears the motion ghosts of the
+  finger near 0:34.
+- Results: opening 64 in 77% of frames, line 127 in 90%. 97 tile uploads
+  a frame, 39,100 cycles in an average frame, 127,000 at most; archive
+  16.5 MB, ROM 27.9 MB. In the emulator at 8 MHz, the whole video with no
+  late frame and no gap in the sound.
